@@ -1,0 +1,97 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Breath AQI</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;600;700&display=swap">
+<style>
+*{box-sizing:border-box} html,body{margin:0;background:#0F1419;color:#F2F4F7;font-family:'Space Grotesk',system-ui,sans-serif}
+#app{max-width:440px;margin:0 auto;padding:max(18px,env(safe-area-inset-top)) 16px max(24px,env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:14px}
+button{font:inherit;color:inherit;cursor:pointer;min-height:44px;border:0}
+.sub{font-size:12px;color:#A9B4C2} .row{display:flex;justify-content:space-between;align-items:center;gap:8px}
+#chip{font-weight:700;font-size:13px;border-radius:14px;padding:5px 12px;white-space:nowrap}
+#ringwrap{display:flex;flex-direction:column;align-items:center;gap:6px;text-align:center}
+#advice{font-size:14px;color:#D5DCE5;max-width:320px}
+.h{font-size:13px;font-weight:600;color:#A9B4C2;letter-spacing:.5px}
+#tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.tile{background:#18202A;border-radius:14px;padding:8px 12px;display:flex;justify-content:space-between;align-items:center;text-align:left;outline:2px solid transparent}
+.tile[aria-pressed=true]{outline-color:#F2F4F7} .tile b{font-size:20px;display:block} .tile i{width:12px;height:12px;border-radius:50%;display:inline-block}
+.pill{background:#232B35;border-radius:22px;padding:0 14px;font-weight:600;font-size:14px} .pill[aria-pressed=true]{background:#F2F4F7;color:#0F1419}
+#mapcard{background:#18202A;border-radius:18px;padding:10px;display:flex;flex-direction:column;gap:8px}
+#map{height:300px;border-radius:12px;background:#1B232D;z-index:0}
+.legend{display:flex;gap:10px;flex-wrap:wrap;font-size:12px;color:#A9B4C2} .legend i{width:10px;height:10px;border-radius:50%;display:inline-block;margin-right:5px}
+#acc{font-size:12px;color:#8794A3;line-height:1.5}
+@media (min-width:1000px){
+ #app{max-width:1240px;display:grid;grid-template-columns:minmax(380px,440px) 1fr;column-gap:28px;row-gap:16px;align-items:start;padding:28px 32px}
+ #top,#ringwrap,#fc,#acc{grid-column:1}
+ #top{grid-row:1} #ringwrap{grid-row:2} #fc{grid-row:3} #acc{grid-row:4}
+ #mapcard{grid-column:2;grid-row:1 / span 4;position:sticky;top:28px;height:calc(100vh - 56px);min-height:520px}
+ #map{flex:1;height:auto;min-height:320px}
+ #place{font-size:24px !important} #num{font-size:72px}
+}
+</style></head><body><div id="app">
+<div id="top" class="row"><div><div id="place" style="font-size:19px;font-weight:700"></div><div id="when" class="sub"></div></div><span id="chip"></span></div>
+<div id="ringwrap"><svg viewBox="0 0 220 220" width="230" height="230" role="img" id="ringsvg"><g transform="rotate(135 110 110)" fill="none" stroke-width="16" stroke-linecap="round"><circle cx="110" cy="110" r="90" stroke="#232B35" stroke-dasharray="424.1 565.5"/><circle id="arc" cx="110" cy="110" r="90" stroke="#F2C200" stroke-dasharray="0 565.5"/></g><text id="num" x="110" y="122" text-anchor="middle" font-size="68" font-weight="700" fill="#F2F4F7">–</text><text x="110" y="148" text-anchor="middle" font-size="14" fill="#A9B4C2">AQI</text></svg>
+<div id="conc" class="sub"></div><div id="advice"></div></div>
+<div id="fc"><div class="row" style="margin-bottom:8px"><span class="h">FORECAST · NEXT 6 HOURS</span><button id="now" class="pill" style="min-height:36px">Back to now</button></div><div id="tiles"></div></div>
+<div id="mapcard"><div class="row"><span style="font-size:14px;font-weight:700;padding-left:4px">Around SRM University</span><div id="pp" class="row" style="gap:6px"></div></div>
+<div id="map"></div><div class="row"><span class="sub" id="hint">Tap the map to check any spot</span><button id="home" class="pill" style="min-height:36px">Reset to SRM</button></div>
+<div class="legend" id="legend"></div></div>
+<div id="acc"></div></div>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="data.js"></script>
+<script>
+const ALL=window.BREATH, keys=Object.keys(ALL), $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const BPS={pm25:[[0,30,0,50],[30,60,50,100],[60,90,100,200],[90,120,200,300],[120,250,300,400],[250,380,400,500]],
+           pm10:[[0,50,0,50],[50,100,50,100],[100,250,100,200],[250,350,200,300],[350,430,300,400],[430,600,400,500]]};
+const CATS=[[50,'Good','#00b050','#0F1419','Enjoy outdoor activity.'],[100,'Satisfactory','#92d050','#0F1419','Unusually sensitive people may feel minor discomfort.'],
+ [200,'Moderate','#ffe600','#0F1419','Sensitive groups: keep prolonged outdoor exertion short.'],[300,'Poor','#ff9900','#0F1419','Avoid prolonged outdoor exertion, especially if sensitive.'],
+ [400,'Very poor','#e60000','#fff','Avoid outdoor exertion; a mask helps if you must go out.'],[501,'Severe','#8b0000','#fff','Stay indoors where possible.']];
+let param=keys[0], D=ALL[param], f=0, pt=null, HOME=D.home;
+const sub=c=>{for(const [a,b,i,j] of BPS[param]){ if(c<=b) return i+(j-i)*(Math.max(c,a)-a)/(b-a);} return 500; };
+const cat=c=>{const s=sub(c); for(const k of CATS) if(s<=k[0]) return {s:Math.round(s),n:k[1],col:k[2],ink:k[3],tip:k[4]}; const k=CATS[5]; return {s:500,n:k[1],col:k[2],ink:k[3],tip:k[4]};};
+const nowIdx=()=>{let k=0; D.frames.forEach((fr,i)=>{if(fr.kind==='observed')k=i;}); return k;};
+function sample(fr,lat,lon){const G=D.grid; let fi=(G.lat1-lat)/(G.lat1-G.lat0)*(G.ny-1), fj=(lon-G.lon0)/(G.lon1-G.lon0)*(G.nx-1);
+ const inside=fi>=0&&fj>=0&&fi<=G.ny-1&&fj<=G.nx-1; fi=Math.min(Math.max(fi,0),G.ny-1); fj=Math.min(Math.max(fj,0),G.nx-1);
+ const i0=Math.floor(fi),j0=Math.floor(fj),i1=Math.min(i0+1,G.ny-1),j1=Math.min(j0+1,G.nx-1),a=fi-i0,b=fj-j0,g=(i,j)=>fr.values[i*G.nx+j];
+ return {v:g(i0,j0)*(1-a)*(1-b)+g(i0,j1)*(1-a)*b+g(i1,j0)*a*(1-b)+g(i1,j1)*a*b, inside}; }
+
+const map=L.map('map',{zoomControl:true}).setView([HOME.lat,HOME.lon],11);
+/*TILES*/L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'© OpenStreetMap'}).addTo(map);/*ENDTILES*/
+const cv=document.createElement('canvas'), cx=cv.getContext('2d');
+let overlay=null, stLayer=L.layerGroup().addTo(map), homeM=null, ptM=null;
+function frameURL(fr){const G=D.grid; cv.width=G.nx; cv.height=G.ny; const im=cx.createImageData(G.nx,G.ny);
+ fr.values.forEach((v,k)=>{const h=cat(v).col; im.data[4*k]=parseInt(h.slice(1,3),16); im.data[4*k+1]=parseInt(h.slice(3,5),16); im.data[4*k+2]=parseInt(h.slice(5,7),16); im.data[4*k+3]=150;}); cx.putImageData(im,0,0); return cv.toDataURL();}
+function initLayers(){const G=D.grid, b=[[G.lat0,G.lon0],[G.lat1,G.lon1]];
+ if(overlay) overlay.setBounds(b); else overlay=L.imageOverlay(frameURL(D.frames[f]),b,{opacity:.8}).addTo(map);
+ stLayer.clearLayers(); D.stations.forEach(s=>{s._m=L.circleMarker([s.lat,s.lon],{radius:7,weight:2,color:'#000',fillOpacity:1}).addTo(stLayer);});
+ if(!homeM) homeM=L.circleMarker([HOME.lat,HOME.lon],{radius:9,weight:3,color:'#fff',fillColor:'#0F1419',fillOpacity:1}).addTo(map).bindTooltip(HOME.name,{permanent:true,direction:'bottom',offset:[0,8]});}
+function render(){
+ const fr=D.frames[f], p=pt||HOME, s=sample(fr,p.lat,p.lon), c=cat(s.v), unit=param.toUpperCase();
+ $('place').textContent=pt?'Selected spot':HOME.name; $('when').textContent='Sonipat · '+fr.label;
+ const chip=$('chip'); chip.textContent=c.n; chip.style.background=c.col; chip.style.color=c.ink;
+ $('num').textContent=c.s; $('arc').setAttribute('stroke',c.col); $('arc').setAttribute('stroke-dasharray',(424.1*Math.min(c.s,500)/500).toFixed(1)+' 565.5');
+ $('ringsvg').setAttribute('aria-label','AQI '+c.s+', '+c.n);
+ $('conc').textContent=unit+' '+Math.round(s.v)+' µg/m³ · '+(fr.kind==='forecast'?'forecast':'estimated')+(pt?' at '+p.lat.toFixed(3)+', '+p.lon.toFixed(3):' at campus')+(s.inside?'':' · outside station coverage');
+ $('advice').textContent=c.tip;
+ const n=nowIdx(); $('now').style.visibility=f===n?'hidden':'visible';
+ $('tiles').innerHTML=D.frames.map((x,i)=>({x,i})).filter(o=>o.x.kind==='forecast').map(o=>{const v=sample(o.x,p.lat,p.lon).v, k=cat(v);
+   return `<button class="tile" data-i="${o.i}" aria-pressed="${o.i===f}" aria-label="${esc(o.x.short)} forecast AQI ${k.s}"><span><span class="sub">${esc(o.x.short)}</span><b>${k.s}</b></span><i style="background:${k.col}"></i></button>`;}).join('');
+ overlay.setUrl(frameURL(fr));
+ D.stations.forEach(st=>{const v=st.vals[f]; if(v==null){st._m.setStyle({fillColor:'#999'}); st._m.bindTooltip(esc(st.name)+': no data');}
+   else {st._m.setStyle({fillColor:cat(v).col}); st._m.bindTooltip(esc(st.name)+'<br>'+(fr.kind==='forecast'?'forecast ':'measured ')+v+' µg/m³');}});
+ if(pt){ if(!ptM) ptM=L.circleMarker([pt.lat,pt.lon],{radius:8,weight:3,color:'#ffb347',fillOpacity:0}).addTo(map); ptM.setLatLng([pt.lat,pt.lon]); } else if(ptM){map.removeLayer(ptM); ptM=null;}
+ $('home').style.visibility=pt?'visible':'hidden';
+ document.querySelectorAll('#pp .pill').forEach(b=>b.setAttribute('aria-pressed',b.dataset.k===param));
+}
+function setParam(k){param=k; D=ALL[k]; HOME=D.home; f=nowIdx(); initLayers();
+ $('legend').innerHTML=CATS.map(k=>`<span><i style="background:${k[2]}"></i>${k[1]}</span>`).join('');
+ const a=D.acc||{}, parts=[]; if(a.idw_rmse!=null) parts.push(`Spots without a sensor: typical error ±${a.idw_rmse} µg/m³ against held-out stations (leave-one-out RMSE).`);
+ if(a.fc_rmse3!=null) parts.push(`3-hour forecast error ≈ ±${a.fc_rmse3} µg/m³ (${esc(a.fc_method)}).`); $('acc').textContent=parts.join(' '); render();}
+$('pp').innerHTML=keys.length>1?keys.map(k=>`<button class="pill" data-k="${k}" aria-pressed="${k===param}">${k.toUpperCase()}</button>`).join(''):'';
+$('pp').onclick=e=>{const b=e.target.closest('[data-k]'); if(b&&b.dataset.k!==param) setParam(b.dataset.k);};
+$('tiles').onclick=e=>{const b=e.target.closest('.tile'); if(b){f=+b.dataset.i; render();}};
+$('now').onclick=()=>{f=nowIdx(); render();}; $('home').onclick=()=>{pt=null; map.setView([HOME.lat,HOME.lon],11); render();};
+map.on('click',e=>{pt={lat:e.latlng.lat,lon:e.latlng.lng}; render();});
+setParam(param);
+setTimeout(()=>map.invalidateSize(),0); window.addEventListener('resize',()=>map.invalidateSize());
+</script></body></html>
