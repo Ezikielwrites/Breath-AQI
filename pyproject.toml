@@ -1,0 +1,2 @@
+[tool.vercel]
+entrypoint = "your_file_name.py"
